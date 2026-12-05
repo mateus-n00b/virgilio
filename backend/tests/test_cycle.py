@@ -212,3 +212,85 @@ def test_no_reachable_guardian_is_reported(api, outbox, monkeypatch):
     monkeypatch.setattr("app.watch.router.mail_configured", lambda: False)
     w = api.watch(token)
     assert w["guardians_accepted"] == 1 and w["guardians_reachable"] == 0
+
+
+def test_pre_reminder_two_days_before_due(api, outbox):
+    """Ciclo de 7 dias: "faltam 2 dias" no 5º dia, uma vez só; o lembrete normal segue no 7º."""
+    token = api.register(name="Beatriz Lima", email="bia@example.com")
+    api.accepted_guardian(token)
+    api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 7, "grace_days": 2})
+    outbox["emails"].clear()
+
+    assert api.sweep(days(4.9))["pre_reminded"] == 0
+    assert api.sweep(days(5.01))["pre_reminded"] == 1
+    assert kinds(outbox) == ["Faltam 2 dias para sua prova de vida"]
+    assert "https://virgilio.test/confirmar?t=" in outbox["emails"][0]["body"]
+    assert api.watch(token)["state"] == "OK"
+
+    # Não repete no mesmo ciclo
+    assert api.sweep(days(6))["pre_reminded"] == 0
+    assert api.sweep(days(7.01))["reminded"] == 1
+    assert kinds(outbox) == ["Faltam 2 dias para sua prova de vida", "Beatriz, você está bem?"]
+
+
+def test_pre_reminder_once_per_cycle_and_after_check_in(api, outbox, db_session_factory):
+    from app.watch.models import Watch
+
+    token = api.register()
+    api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 5, "grace_days": 1})
+    api.sweep(days(3.1))
+    assert kinds(outbox).count("Faltam 2 dias para sua prova de vida") == 1
+
+    # Confirmou antes do prazo: o próximo ciclo tem o seu próprio aviso prévio
+    api.c.post("/api/me/check-in", headers=api.h(token))
+    with db_session_factory() as db:
+        assert db.scalars(select(Watch)).one().pre_reminded_at is None
+    # (o check-in pela API usa o relógio real: o novo ciclo começa agora)
+    assert api.sweep(days(2.9))["pre_reminded"] == 0
+    assert api.sweep(days(3.2))["pre_reminded"] == 1
+    assert api.sweep(days(3.3))["pre_reminded"] == 0
+
+
+def test_pre_reminder_resets_when_interval_grows(api, outbox):
+    token = api.register()
+    api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 5, "grace_days": 1})
+    assert api.sweep(days(3.1))["pre_reminded"] == 1
+    # Prazo estendido para 10 dias: o aviso prévio vale para o novo prazo
+    api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 10, "grace_days": 1})
+    assert api.sweep(days(4))["pre_reminded"] == 0
+    assert api.sweep(days(8.1))["pre_reminded"] == 1
+
+
+def test_no_pre_reminder_for_short_cycles(api, outbox):
+    token = api.register()
+    api.accepted_guardian(token)  # ciclo padrão: 2 dias
+    outbox["emails"].clear()
+    for t in (0.1, 1, 1.9):
+        assert api.sweep(days(t))["pre_reminded"] == 0
+    assert outbox["emails"] == []
+
+
+def test_pre_reminder_dropped_if_checked_in_before_sending(api, outbox, db_session_factory):
+    from app.notify.service import dispatch
+    from app.watch import service
+
+    token = api.register()
+    api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 7, "grace_days": 1})
+    with db_session_factory() as db:
+        service.sweep(db, now=days(5.1))  # enfileira, sem enviar
+    api.c.post("/api/me/check-in", headers=api.h(token))
+    with db_session_factory() as db:
+        dispatch(db)
+        rows = db.scalars(select(Delivery)).all()
+    assert [r.last_error for r in rows] == ["already_checked_in"]
+    assert outbox["emails"] == []
+
+
+def test_pre_reminder_push(api, outbox):
+    token = api.register()
+    r = api.c.post("/api/me/push-tokens", headers=api.h(token), json={"token": "ExponentPushToken[abc]", "platform": "android"})
+    assert r.status_code in (200, 204)
+    api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 7, "grace_days": 1})
+    api.sweep(days(5.1))
+    titles = [m["title"] for m in outbox["pushes"]]
+    assert titles == ["Faltam 2 dias para sua prova de vida"]

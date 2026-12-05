@@ -86,6 +86,7 @@ def check_in(db: Session, user: User, *, by_guardian: Guardian | None = None, lo
     watch.last_check_in_at = now
     watch.state = WatchState.OK
     watch.last_reminder_at = None
+    watch.pre_reminded_at = None
     if watch.paused_until is not None and watch.paused_until <= now:
         watch.paused_until = None
     alert = open_alert(db, user.id)
@@ -145,6 +146,10 @@ def update_settings(db: Session, user: User, interval_days: int, grace_days: int
     # Prazo novo ainda não vencido: o lembrete enviado deixa de valer
     if watch.state == WatchState.REMINDED and (watch.is_paused(now) or watch.due_at(now) > now):
         watch.state, watch.last_reminder_at = WatchState.OK, None
+    # Prazo novo cujo aviso prévio ainda não chegou: avisa de novo na hora certa
+    pre_at = watch.pre_reminder_at(now, s.pre_reminder_days)
+    if pre_at is not None and pre_at > now:
+        watch.pre_reminded_at = None
     db.commit()
     return watch
 
@@ -165,11 +170,11 @@ def _raise_alert(db: Session, user: User, watch: Watch, reason: str) -> Alert:
 
 
 def sweep(db: Session, now: datetime | None = None) -> dict[str, int]:
-    """Avança os ciclos vencidos: lembretes, alertas e avisos repetidos. Idempotente."""
+    """Avança os ciclos: aviso prévio, lembretes, alertas e avisos repetidos. Idempotente."""
     s = get_settings()
     now = now or utcnow()
     repeat = timedelta(hours=s.repeat_after_hours)
-    stats = {"reminded": 0, "alerted": 0, "realerted": 0}
+    stats = {"pre_reminded": 0, "reminded": 0, "alerted": 0, "realerted": 0}
     watches = db.scalars(
         select(Watch)
         .join(User, User.id == Watch.user_id)
@@ -186,6 +191,10 @@ def sweep(db: Session, now: datetime | None = None) -> dict[str, int]:
                 watch.state, watch.last_reminder_at = WatchState.REMINDED, now
                 notify.enqueue_reminder(db, user)
                 stats["reminded"] += 1
+            elif watch.pre_reminder_pending(now, s.pre_reminder_days):
+                watch.pre_reminded_at = now
+                notify.enqueue_reminder(db, user, DeliveryKind.UPCOMING)
+                stats["pre_reminded"] += 1
         elif watch.state == WatchState.REMINDED:
             if now >= watch.alert_at(now):
                 _raise_alert(db, user, watch, AlertReason.MISSED)

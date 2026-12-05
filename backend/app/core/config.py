@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # Lembretes ao usuário e novos avisos aos Virgílios são repetidos a cada N horas (abaixo de 24 h
     # para que um cron diário não "pule" um dia por diferença de minutos)
     repeat_after_hours: int = 20
+    # Aviso prévio à pessoa N dias antes do prazo ("faltam 2 dias para sua prova de vida").
+    # Só vale para intervalos maiores que N (num ciclo de 2 dias, chegaria logo após a confirmação). 0 desliga.
+    pre_reminder_days: int = 2
     # Quantas vezes, no máximo, os Virgílios são avisados de um mesmo alerta sem resposta
     max_alert_notifications: int = 7
 

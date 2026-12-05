@@ -2,8 +2,8 @@
 
 Linha do tempo de um ciclo (x = interval_days, y = grace_days):
 
-    check-in ──── x dias ────▶ due_at ──── y dias ────▶ alert_at
-       OK                   lembrete (REMINDED)        alerta aos Virgílios (ALERTED)
+    check-in ── x-2 dias ──▶ pre_reminder_at ── 2 dias ──▶ due_at ──── y dias ────▶ alert_at
+       OK                "faltam 2 dias" (só se x > 2)    lembrete (REMINDED)        alerta aos Virgílios (ALERTED)
 
 Qualquer prova de vida (botão, link do e-mail, Virgílio que encontrou a pessoa) volta para OK.
 """
@@ -38,6 +38,8 @@ class Watch(Base):
     paused_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
     state: Mapped[str] = mapped_column(String(20), default=WatchState.OK, index=True)
     last_reminder_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Quando saiu o aviso prévio ("faltam N dias") do ciclo atual; anterior a base_at = ciclo passado
+    pre_reminded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # Última localização conhecida, enviada (opcionalmente) junto com uma prova de vida ou SOS.
     # Criptografada (app.core.crypto) e revelada aos Virgílios só durante um alerta.
     last_location_enc: Mapped[str | None] = mapped_column(Text)
@@ -54,6 +56,19 @@ class Watch(Base):
 
     def due_at(self, now: datetime) -> datetime:
         return self.base_at(now) + timedelta(days=self.interval_days)
+
+    def pre_reminder_at(self, now: datetime, lead_days: int) -> datetime | None:
+        """Quando avisar que o prazo está chegando; None se o ciclo for curto demais para isso."""
+        if lead_days <= 0 or self.interval_days <= lead_days:
+            return None
+        return self.due_at(now) - timedelta(days=lead_days)
+
+    def pre_reminder_pending(self, now: datetime, lead_days: int) -> bool:
+        """Janela do aviso prévio aberta e ainda sem aviso neste ciclo."""
+        at = self.pre_reminder_at(now, lead_days)
+        if at is None or not (at <= now < self.due_at(now)):
+            return False
+        return self.pre_reminded_at is None or self.pre_reminded_at < self.base_at(now)
 
     def alert_at(self, now: datetime) -> datetime:
         return self.due_at(now) + timedelta(days=self.grace_days)

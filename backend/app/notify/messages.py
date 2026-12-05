@@ -59,6 +59,27 @@ def reminder(user: User, watch: Watch, guardians: list[Guardian], now: datetime)
     )
 
 
+def upcoming(user: User, watch: Watch, now: datetime) -> Message:
+    """Aviso prévio: o prazo ainda não venceu, mas está chegando."""
+    lead = get_settings().pre_reminder_days
+    left = f"{lead} dia{'s' if lead > 1 else ''}"
+    due = fmt(watch.due_at(now))
+    body = (
+        f"Olá, {user.first_name}!\n\n"
+        f"Faltam {left} para sua prova de vida: o prazo vence em {due}.\n\n"
+        f"Se quiser, já pode confirmar que está tudo bem com um clique:\n{checkin_link(user, watch, now)}\n\n"
+        "Vai viajar ou ficar sem acesso? Pause a prova de vida no app para que seus Virgílios não sejam avisados à toa."
+        + FOOTER.format(why="usa o Virgílio para provas de vida periódicas")
+    )
+    return Message(
+        subject=f"Faltam {left} para sua prova de vida",
+        body=body,
+        push_title=f"Faltam {left} para sua prova de vida",
+        push_body=f"O prazo vence em {due}. Toque para confirmar que está tudo bem.",
+        push_url="/",
+    )
+
+
 def alert(user: User, watch: Watch, guardian: Guardian, a: Alert, now: datetime) -> Message:
     link = guardian_link(guardian)
     if a.reason == AlertReason.SOS:

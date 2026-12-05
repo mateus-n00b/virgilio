@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5
 STALE_AFTER = timedelta(days=3)  # aviso que não saiu nesse prazo perde o sentido (o cron gera outro)
+TO_USER = (DeliveryKind.REMINDER, DeliveryKind.UPCOMING)  # avisos à própria pessoa, não aos Virgílios
 
 
 # ------------------------------------------------------------------ aparelhos
@@ -86,10 +87,11 @@ def _add(db: Session, kind: str, channel: str, subject_user_id: int, guardian_id
     db.add(Delivery(kind=kind, channel=channel, subject_user_id=subject_user_id, guardian_id=guardian_id, alert_id=alert_id))
 
 
-def enqueue_reminder(db: Session, user: User) -> None:
-    _add(db, DeliveryKind.REMINDER, DeliveryChannel.EMAIL, user.id)
+def enqueue_reminder(db: Session, user: User, kind: str = DeliveryKind.REMINDER) -> None:
+    """Aviso à própria pessoa: lembrete (prazo vencido) ou aviso prévio (UPCOMING)."""
+    _add(db, kind, DeliveryChannel.EMAIL, user.id)
     if has_device(db, user.id):
-        _add(db, DeliveryKind.REMINDER, DeliveryChannel.PUSH, user.id)
+        _add(db, kind, DeliveryChannel.PUSH, user.id)
 
 
 def enqueue_for_guardians(
@@ -134,6 +136,10 @@ def _skip_reason(d: Delivery, user: User | None, guardian: Guardian | None, aler
         return "user_inactive"
     if d.kind == DeliveryKind.REMINDER:
         return "already_checked_in" if watch.state == WatchState.OK else None
+    if d.kind == DeliveryKind.UPCOMING:
+        if watch.state != WatchState.OK or watch.is_paused(now) or now >= watch.due_at(now):
+            return "superseded"  # o prazo já venceu (vale o lembrete) ou foi pausado
+        return "already_checked_in" if watch.base_at(now) > d.created_at else None
     if guardian is None:
         return "guardian_removed"
     if d.kind == DeliveryKind.INVITE:
@@ -149,6 +155,8 @@ def _build(d: Delivery, user: User, guardian: Guardian | None, alert: Alert | No
     if d.kind == DeliveryKind.REMINDER:
         accepted = list(db.scalars(select(Guardian).where(Guardian.user_id == user.id, Guardian.status == GuardianStatus.ACCEPTED)))
         return messages.reminder(user, watch, accepted, now)
+    if d.kind == DeliveryKind.UPCOMING:
+        return messages.upcoming(user, watch, now)
     assert guardian is not None
     if d.kind == DeliveryKind.ALERT:
         assert alert is not None
@@ -228,7 +236,7 @@ def dispatch(db: Session, *, limit: int = 1000) -> dict[str, int]:
         msg = _build(d, user, guardian, alert, watch, db, now)
 
         if d.channel == DeliveryChannel.EMAIL:
-            to = user.email if d.kind == DeliveryKind.REMINDER else guardian.email
+            to = user.email if d.kind in TO_USER else guardian.email
             if not to:
                 skip(d, "no_email")
             elif not mail_configured():
@@ -239,7 +247,7 @@ def dispatch(db: Session, *, limit: int = 1000) -> dict[str, int]:
                 fail(d, "smtp_error")
             continue
 
-        recipient_id = user.id if d.kind == DeliveryKind.REMINDER else guardian.linked_user_id
+        recipient_id = user.id if d.kind in TO_USER else guardian.linked_user_id
         tokens = list(db.scalars(_active_tokens().where(PushToken.user_id == recipient_id))) if recipient_id else []
         if not tokens:
             skip(d, "no_device")

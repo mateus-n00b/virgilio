@@ -29,6 +29,7 @@ class PushToken(Base):
 
 
 class DeliveryKind(StrEnum):
+    UPCOMING = "UPCOMING"  # para o usuário: "faltam 2 dias para sua prova de vida"
     REMINDER = "REMINDER"  # para o usuário: "você está bem?"
     ALERT = "ALERT"  # para os Virgílios: sem prova de vida (ou SOS)
     ACK = "ACK"  # para os outros Virgílios: "fulano vai verificar"
@@ -57,7 +58,7 @@ class Delivery(Base):
 
     __tablename__ = "deliveries"
     __table_args__ = (
-        CheckConstraint("kind IN ('REMINDER','ALERT','ACK','RESOLVED','INVITE')", name="ck_deliveries_kind"),
+        CheckConstraint("kind IN ('UPCOMING','REMINDER','ALERT','ACK','RESOLVED','INVITE')", name="ck_deliveries_kind"),
         CheckConstraint("channel IN ('EMAIL','PUSH')", name="ck_deliveries_channel"),
         CheckConstraint("status IN ('PENDING','SENT','SKIPPED','FAILED')", name="ck_deliveries_status"),
     )
