@@ -13,7 +13,7 @@ check-in ──── x dias ────▶ prazo ──── y dias ───
 
 | Situação | O que acontece |
 |---|---|
-| Faltam 2 dias para o prazo | Aviso prévio à pessoa por e-mail (com o link de confirmação) e push: “Faltam 2 dias para sua prova de vida”. Uma vez por ciclo, só em intervalos maiores que 2 dias (configurável em `PRE_REMINDER_DAYS`; `0` desliga). |
+| Faltam 2 dias e 1 dia para o prazo | Avisos prévios à pessoa por e-mail (com o link de confirmação) e push: “Faltam 2 dias para sua prova de vida” e “Falta 1 dia para sua prova de vida”. Cada um sai uma vez por ciclo e só se o intervalo for maior que a antecedência (no ciclo padrão de 2 dias, sai só o de 1 dia). Configurável em `PRE_REMINDER_DAYS` (JSON, padrão `[2,1]`; `[]` desliga). |
 | Prazo de *x* dias vence | Lembrete à pessoa por e-mail (com link de confirmação em 1 clique) e push. O app também agenda um **lembrete local** no aparelho para o fim do prazo, que funciona sem internet. |
 | Ainda sem resposta | Novo lembrete a cada ~20 h. |
 | *x + y* dias sem resposta | **Alerta**: todos os Virgílios que aceitaram recebem e-mail (e push, se usam o app) com o link pessoal deles. |

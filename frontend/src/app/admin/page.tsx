@@ -43,7 +43,7 @@ const DELIVERY_STATUS: Record<string, { label: string; tone: string }> = {
   SKIPPED: { label: "Descartado", tone: "muted" },
   FAILED: { label: "Falhou", tone: "danger" },
 };
-const KIND: Record<string, string> = { UPCOMING: "Faltam 2 dias", REMINDER: "Lembrete", ALERT: "Alerta", ACK: "Vou verificar", RESOLVED: "Está bem", INVITE: "Convite" };
+const KIND: Record<string, string> = { UPCOMING: "Aviso prévio", REMINDER: "Lembrete", ALERT: "Alerta", ACK: "Vou verificar", RESOLVED: "Está bem", INVITE: "Convite" };
 const REASON: Record<string, string> = {
   stale: "expirou na fila", already_checked_in: "já confirmou", alert_resolved: "alerta encerrado", guardian_inactive: "Virgílio inativo",
   invite_answered: "convite já respondido", user_inactive: "conta inativa", no_email: "sem e-mail", mail_disabled: "SMTP desligado",

@@ -2,8 +2,9 @@
 
 Linha do tempo de um ciclo (x = interval_days, y = grace_days):
 
-    check-in ── x-2 dias ──▶ pre_reminder_at ── 2 dias ──▶ due_at ──── y dias ────▶ alert_at
-       OK                "faltam 2 dias" (só se x > 2)    lembrete (REMINDED)        alerta aos Virgílios (ALERTED)
+    check-in ──▶ x-2 ──────▶ x-1 ─────▶ due_at ──── y dias ────▶ alert_at
+       OK    "faltam 2 dias" "falta 1 dia"  lembrete (REMINDED)    alerta aos Virgílios (ALERTED)
+             (só se x > 2)   (só se x > 1)
 
 Qualquer prova de vida (botão, link do e-mail, Virgílio que encontrou a pessoa) volta para OK.
 """
@@ -57,18 +58,21 @@ class Watch(Base):
     def due_at(self, now: datetime) -> datetime:
         return self.base_at(now) + timedelta(days=self.interval_days)
 
-    def pre_reminder_at(self, now: datetime, lead_days: int) -> datetime | None:
-        """Quando avisar que o prazo está chegando; None se o ciclo for curto demais para isso."""
-        if lead_days <= 0 or self.interval_days <= lead_days:
-            return None
-        return self.due_at(now) - timedelta(days=lead_days)
+    def pre_reminder_times(self, now: datetime, lead_days: list[int]) -> list[datetime]:
+        """Quando avisar que o prazo está chegando (só antecedências menores que o intervalo)."""
+        due = self.due_at(now)
+        return sorted(due - timedelta(days=d) for d in set(lead_days) if 0 < d < self.interval_days)
 
-    def pre_reminder_pending(self, now: datetime, lead_days: int) -> bool:
-        """Janela do aviso prévio aberta e ainda sem aviso neste ciclo."""
-        at = self.pre_reminder_at(now, lead_days)
-        if at is None or not (at <= now < self.due_at(now)):
+    def pre_reminder_pending(self, now: datetime, lead_days: list[int]) -> bool:
+        """Há um aviso prévio cuja hora chegou e que ainda não saiu.
+
+        Vale o mais recente: se a varredura atrasar e pular um, sai só um aviso, não dois seguidos.
+        Como pre_reminded_at guarda a hora do último envio, um prazo estendido reabre os avisos sozinho.
+        """
+        if now >= self.due_at(now):
             return False
-        return self.pre_reminded_at is None or self.pre_reminded_at < self.base_at(now)
+        opened = [t for t in self.pre_reminder_times(now, lead_days) if t <= now]
+        return bool(opened) and (self.pre_reminded_at is None or self.pre_reminded_at < opened[-1])
 
     def alert_at(self, now: datetime) -> datetime:
         return self.due_at(now) + timedelta(days=self.grace_days)

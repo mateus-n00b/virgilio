@@ -136,3 +136,17 @@ def test_unregister_web(api, vapid, db_session_factory):
     api.c.post("/api/me/push-tokens/unregister", headers=api.h(person), json={"token": ENDPOINT})
     with db_session_factory() as db:
         assert db.scalars(select(PushToken)).first() is None
+
+
+def test_pre_reminder_reaches_browser(api, outbox, vapid, wire):
+    person = api.register(name="Beatriz")
+    pb = _browser(ENDPOINT + "p")
+    assert api.c.post("/api/me/push-tokens/web", headers=api.h(person), json=pb["sub"]).status_code == 204
+    api.c.put("/api/me/watch", headers=api.h(person), json={"interval_days": 7, "grace_days": 1})
+
+    api.sweep(days(5.1))
+    msg = _open(pb, wire[0][-1]["data"])
+    assert msg["title"] == "Faltam 2 dias para sua prova de vida" and msg["url"] == "/"
+    api.sweep(days(6.1))
+    msg = _open(pb, wire[0][-1]["data"])
+    assert msg["title"] == "Falta 1 dia para sua prova de vida"

@@ -16,9 +16,10 @@ def test_full_cycle_reminder_alert_and_check_in(api, outbox):
     assert api.watch(token)["guardians_reachable"] == 2
     outbox["emails"].clear()  # convites
 
-    # Antes de x dias: nada
+    # Antes de x dias: só o aviso prévio "falta 1 dia"
     assert api.sweep(days(1.9))["reminded"] == 0
-    assert outbox["emails"] == []
+    assert kinds(outbox) == ["Falta 1 dia para sua prova de vida"]
+    outbox["emails"].clear()
 
     # x = 2 dias: lembrete para a própria pessoa, com link de confirmação
     assert api.sweep(days(2.01))["reminded"] == 1
@@ -227,10 +228,16 @@ def test_pre_reminder_two_days_before_due(api, outbox):
     assert "https://virgilio.test/confirmar?t=" in outbox["emails"][0]["body"]
     assert api.watch(token)["state"] == "OK"
 
-    # Não repete no mesmo ciclo
-    assert api.sweep(days(6))["pre_reminded"] == 0
+    # Não repete; no 6º dia, "falta 1 dia"; no 7º, o lembrete normal
+    assert api.sweep(days(5.5))["pre_reminded"] == 0
+    assert api.sweep(days(6.01))["pre_reminded"] == 1
+    assert api.sweep(days(6.5))["pre_reminded"] == 0
     assert api.sweep(days(7.01))["reminded"] == 1
-    assert kinds(outbox) == ["Faltam 2 dias para sua prova de vida", "Beatriz, você está bem?"]
+    assert kinds(outbox) == [
+        "Faltam 2 dias para sua prova de vida",
+        "Falta 1 dia para sua prova de vida",
+        "Beatriz, você está bem?",
+    ]
 
 
 def test_pre_reminder_once_per_cycle_and_after_check_in(api, outbox, db_session_factory):
@@ -239,6 +246,7 @@ def test_pre_reminder_once_per_cycle_and_after_check_in(api, outbox, db_session_
     token = api.register()
     api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 5, "grace_days": 1})
     api.sweep(days(3.1))
+    api.sweep(days(3.2))
     assert kinds(outbox).count("Faltam 2 dias para sua prova de vida") == 1
 
     # Confirmou antes do prazo: o próximo ciclo tem o seu próprio aviso prévio
@@ -261,13 +269,27 @@ def test_pre_reminder_resets_when_interval_grows(api, outbox):
     assert api.sweep(days(8.1))["pre_reminded"] == 1
 
 
-def test_no_pre_reminder_for_short_cycles(api, outbox):
+def test_short_cycles_get_only_the_one_day_notice(api, outbox):
     token = api.register()
     api.accepted_guardian(token)  # ciclo padrão: 2 dias
     outbox["emails"].clear()
-    for t in (0.1, 1, 1.9):
-        assert api.sweep(days(t))["pre_reminded"] == 0
-    assert outbox["emails"] == []
+    assert api.sweep(days(0.1))["pre_reminded"] == 0  # "faltam 2 dias" logo após confirmar: não
+    assert api.sweep(days(1.01))["pre_reminded"] == 1
+    assert api.sweep(days(1.9))["pre_reminded"] == 0
+    assert kinds(outbox) == ["Falta 1 dia para sua prova de vida"]
+
+    # Ciclo de 1 dia: nenhum aviso prévio
+    api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 1, "grace_days": 1})
+    api.c.post("/api/me/check-in", headers=api.h(token))
+    assert api.sweep(days(0.5))["pre_reminded"] == 0
+
+
+def test_late_sweep_sends_a_single_notice(api, outbox):
+    """Varredura parada durante a janela de 2 dias: sai só o "falta 1 dia", não os dois juntos."""
+    token = api.register()
+    api.c.put("/api/me/watch", headers=api.h(token), json={"interval_days": 7, "grace_days": 1})
+    assert api.sweep(days(6.2))["pre_reminded"] == 1
+    assert kinds(outbox) == ["Falta 1 dia para sua prova de vida"]
 
 
 def test_pre_reminder_dropped_if_checked_in_before_sending(api, outbox, db_session_factory):

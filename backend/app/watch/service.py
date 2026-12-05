@@ -146,10 +146,6 @@ def update_settings(db: Session, user: User, interval_days: int, grace_days: int
     # Prazo novo ainda não vencido: o lembrete enviado deixa de valer
     if watch.state == WatchState.REMINDED and (watch.is_paused(now) or watch.due_at(now) > now):
         watch.state, watch.last_reminder_at = WatchState.OK, None
-    # Prazo novo cujo aviso prévio ainda não chegou: avisa de novo na hora certa
-    pre_at = watch.pre_reminder_at(now, s.pre_reminder_days)
-    if pre_at is not None and pre_at > now:
-        watch.pre_reminded_at = None
     db.commit()
     return watch
 
